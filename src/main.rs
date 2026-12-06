@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use terminal_size::{terminal_size, Height, Width};
 
-const ASCII_RAMP: &[u8] = b" .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+const ASCII_RAMP: &[u8] = b"1234567890~!@#$%&*()-_+=\"|/<>?:;'{}[],.AaBbCcDdEeFfGgHhIiJjKkOoLlNnMmPpSsXxVvZz";
 
 struct TerminalGuard;
 
@@ -151,7 +151,7 @@ fn main() {
         }
 
         if cached_frames.is_empty() {
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(10));
             continue;
         }
 
