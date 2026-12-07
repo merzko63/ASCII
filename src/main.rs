@@ -1,3 +1,5 @@
+mod rose;
+
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, GenericImageView};
 use std::env;
@@ -6,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use terminal_size::{terminal_size, Height, Width};
 
-const ASCII_RAMP: &[u8] = b"1234567890~!@#$%&*()-_+=\"|/<>?:;'{}[],.AaBbCcDdEeFfGgHhIiJjKkOoLlNnMmPpSsXxVvZz";
+const PHRASE: &str = "The Love";
 
 struct TerminalGuard;
 
@@ -39,7 +41,6 @@ fn load_image(path: &str) -> Vec<FrameData> {
                             }
                                 .max(10)
                                 .min(100);
-
                             FrameData {
                                 img: DynamicImage::ImageRgba8(f.buffer().clone()),
                                 delay: Duration::from_millis(delay_ms),
@@ -50,7 +51,6 @@ fn load_image(path: &str) -> Vec<FrameData> {
             }
         }
     }
-
     let img = image::open(path).expect("Failed to open image");
     vec![FrameData {
         img,
@@ -77,9 +77,18 @@ fn get_pixel(img: &DynamicImage, x: i32, y: i32) -> Option<(u8, u8, u8)> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: {} <path_to_image_or_gif>", args[0]);
+        eprintln!("Usage: {} <path> | --rose", args[0]);
         std::process::exit(1);
     }
+
+    if args[1] == "--rose" {
+        print!("\x1B[?1049h\x1B[?25l");
+        io::stdout().flush().unwrap();
+        let _guard = TerminalGuard;
+        rose::run_rose();
+        return;
+    }
+
     let path = &args[1];
     let original_frames = load_image(path);
 
@@ -181,10 +190,8 @@ fn main() {
 
                     if let Some((r, g, b)) = get_pixel(img, px, py) {
                         let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
-                        let ramp_idx = ((lum / 255.0) * (ASCII_RAMP.len() - 1) as f32)
-                            .clamp(0.0, (ASCII_RAMP.len() - 1) as f32) as usize;
-
-                        let ch = ASCII_RAMP[ramp_idx] as char;
+                        let ramp_idx = ((lum / 255.0) * 255.0).clamp(0.0, 255.0) as usize;
+                        let ch = PHRASE.as_bytes()[ramp_idx % PHRASE.len()] as char;
                         output.push_str(&format!("\x1B[38;2;{};{};{}m{}", r, g, b, ch));
                     } else {
                         output.push(' ');
