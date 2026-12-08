@@ -1,13 +1,19 @@
-use std::io::{self, Write};
-use std::thread;
+use font8x8::UnicodeFonts;
+use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 use std::time::{Duration, Instant};
-use terminal_size::{terminal_size, Height, Width};
+
+const W: usize = 1100;
+const H: usize = 900;
+const CW: usize = 10;
+const CH: usize = 18;
+const FONT_SCALE: usize = 2;
 
 const PHRASE: &str = "The Love ";
 const TAU: f32 = 6.2831855;
 const CAM_DIST: f32 = 7.0;
 const HEAD: f32 = 0.56;
 const STEM_LEN: f32 = 2.4;
+const BG: u32 = 0x0003050A;
 
 const MAT_PETAL: usize = 0;
 const MAT_RIM: usize = 1;
@@ -18,13 +24,13 @@ const MAT_VEIN: usize = 5;
 const MAT_THORN: usize = 6;
 
 const PALETTE: [[[f32; 3]; 3]; 7] = [
-    [[50.0, 0.0, 10.0], [175.0, 12.0, 35.0], [245.0, 62.0, 78.0]],
-    [[95.0, 4.0, 22.0], [215.0, 40.0, 62.0], [255.0, 122.0, 132.0]],
-    [[10.0, 50.0, 20.0], [40.0, 130.0, 55.0], [120.0, 205.0, 105.0]],
-    [[10.0, 55.0, 22.0], [45.0, 140.0, 60.0], [135.0, 215.0, 115.0]],
-    [[6.0, 42.0, 16.0], [32.0, 135.0, 52.0], [135.0, 225.0, 115.0]],
-    [[30.0, 95.0, 40.0], [95.0, 195.0, 100.0], [190.0, 248.0, 170.0]],
-    [[40.0, 18.0, 14.0], [90.0, 45.0, 32.0], [145.0, 90.0, 60.0]],
+    [[35.0, 0.0, 8.0], [140.0, 10.0, 28.0], [220.0, 48.0, 62.0]],
+    [[70.0, 3.0, 18.0], [180.0, 32.0, 52.0], [230.0, 100.0, 110.0]],
+    [[7.0, 38.0, 15.0], [30.0, 105.0, 42.0], [95.0, 170.0, 82.0]],
+    [[7.0, 42.0, 16.0], [35.0, 112.0, 46.0], [110.0, 180.0, 92.0]],
+    [[5.0, 32.0, 12.0], [24.0, 108.0, 40.0], [110.0, 190.0, 92.0]],
+    [[24.0, 76.0, 32.0], [76.0, 160.0, 80.0], [160.0, 220.0, 140.0]],
+    [[32.0, 14.0, 10.0], [72.0, 36.0, 26.0], [120.0, 72.0, 48.0]],
 ];
 
 #[derive(Clone, Copy)]
@@ -35,40 +41,103 @@ struct Pt {
     shade: f32,
 }
 
+fn char_for_phrase(i: usize) -> char {
+    PHRASE.chars().nth(i % PHRASE.chars().count()).unwrap_or(' ')
+}
+
+struct Canvas {
+    buf: Vec<u32>,
+    w: usize,
+    h: usize,
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize) -> Self { Canvas { buf: vec![BG; w * h], w, h } }
+    fn clear(&mut self) { for px in self.buf.iter_mut() { *px = BG; } }
+    fn put(&mut self, x: i32, y: i32, col: u32) {
+        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 { return; }
+        self.buf[y as usize * self.w + x as usize] = col;
+    }
+    fn draw_glyph(&mut self, ch: char, x: i32, y: i32, rgb: (u8, u8, u8), scale: usize) {
+        let bits = match font8x8::BASIC_FONTS.get(ch) {
+            Some(b) => b,
+            None => return,
+        };
+        let col = ((rgb.0 as u32) << 16) | ((rgb.1 as u32) << 8) | (rgb.2 as u32);
+        for (row, byte) in bits.iter().enumerate() {
+            for bit in 0..8 {
+                if byte & (1 << bit) != 0 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            self.put(x + (bit as i32) * scale as i32 + sx as i32,
+                                     y + (row as i32) * scale as i32 + sy as i32, col);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn run_rose() {
-    let mut time_accum = 0.0f32;
-    let mut last_render = Instant::now();
-    let mut last_w = 0u32;
-    let mut last_h = 0u32;
+    let cols = W / CW;
+    let rows = H / CH;
 
     let light = norm3([-0.45, 0.60, 0.66]);
     let half_v = norm3([light[0], light[1] + 1.0, light[2]]);
     let static_pts = build_static(STEM_LEN);
 
-    loop {
-        let (cols, rows) = match terminal_size() {
-            Some((Width(w), Height(h))) => (w.max(10) as u32, h.max(5) as u32),
-            None => (120, 40),
-        };
+    let mut phrase_idx = vec![0usize; cols * rows];
+    for y in 0..rows {
+        for x in 0..cols {
+            phrase_idx[y * cols + x] = y * cols + x;
+        }
+    }
 
+    let mut window = Window::new(
+        "Rose",
+        W, H,
+        WindowOptions { resize: true, ..WindowOptions::default() },
+    ).expect("window");
+    window.limit_update_rate(Some(Duration::from_micros(16667)));
+
+    let mut canvas = Canvas::new(W, H);
+    let mut time_accum: f32 = 0.0;
+    let mut last = Instant::now();
+    let mut yaw_off: f32 = 0.0;
+    let mut dragging = false;
+    let mut last_mouse = Instant::now();
+    let mut paused = false;
+
+    while window.is_open() && !window.is_key_down(Key::Escape) {
         let now = Instant::now();
-        let dt = now.duration_since(last_render).as_secs_f32();
-        last_render = now;
-        time_accum += dt;
+        let dt = now.duration_since(last).as_secs_f32().min(0.1);
+        last = now;
 
-        if cols != last_w || rows != last_h {
-            last_w = cols;
-            last_h = rows;
-            print!("\x1B[2J");
+        if window.is_key_pressed(Key::Space, KeyRepeat::No) { paused = !paused; }
+        if window.is_key_pressed(Key::R, KeyRepeat::No) { time_accum = 0.0; }
+
+        if let Some((_mx, my)) = window.get_mouse_pos(MouseMode::Clamp) {
+            if window.get_mouse_down(MouseButton::Left) {
+                if dragging {
+                    if let Some((_, dy)) = window.get_mouse_pos(MouseMode::Discard) {
+                        yaw_off += (dy - my) * 0.005;
+                    }
+                }
+                dragging = true;
+                last_mouse = Instant::now();
+            } else { dragging = false; }
         }
 
+        if !paused {
+            time_accum += dt;
+            if !dragging && last_mouse.elapsed().as_secs_f32() > 2.0 {
+            }
+        }
         let t = time_accum;
-        let w = cols as usize;
-        let h = rows as usize;
 
         let bloom = smoothstep(((t - 1.5) / 8.0).clamp(0.0, 1.0));
-
-        let yaw = 0.7 + 0.35 * t;
+        let yaw = 0.7 + 0.35 * t + yaw_off;
         let elev: f32 = 0.62;
         let cy = yaw.cos();
         let sy = yaw.sin();
@@ -78,20 +147,20 @@ pub fn run_rose() {
 
         let top: f32 = 0.72;
         let bottom: f32 = -STEM_LEN * ce * CAM_DIST / (CAM_DIST + STEM_LEN * se) - 0.1;
-        let usable = h as f32 - 4.0;
+        let usable = rows as f32 - 2.0;
         let mut ky = usable / (top - bottom);
         let mut kx = ky * aspect;
-        if kx * 1.9 > w as f32 - 2.0 {
-            kx = (w as f32 - 2.0) / 1.9;
+        if kx * 1.9 > cols as f32 - 2.0 {
+            kx = (cols as f32 - 2.0) / 1.9;
             ky = kx / aspect;
         }
         let row0 = 1.0 + (usable - (top - bottom) * ky) / 2.0 + top * ky;
 
-        let mut lum_buf = vec![0.0f32; w * h];
-        let mut mat_buf = vec![usize::MAX; w * h];
-        let mut shade_buf = vec![0.0f32; w * h];
-        let mut spec_buf = vec![0.0f32; w * h];
-        let mut zbuf = vec![f32::NEG_INFINITY; w * h];
+        let mut lum_buf = vec![0.0f32; cols * rows];
+        let mut mat_buf = vec![usize::MAX; cols * rows];
+        let mut shade_buf = vec![0.0f32; cols * rows];
+        let mut spec_buf = vec![0.0f32; cols * rows];
+        let mut zbuf = vec![f32::NEG_INFINITY; cols * rows];
 
         let mut emit = |p: Pt| {
             let x1 = p.px * cy - p.py * sy;
@@ -100,10 +169,10 @@ pub fn run_rose() {
             let cam_d = -y1 * ce + p.pz * se;
             let cam_u = y1 * se + p.pz * ce;
             let f = CAM_DIST / (CAM_DIST - cam_d);
-            let ci = (w as f32 / 2.0 + cam_x * f * kx).round() as i32;
+            let ci = (cols as f32 / 2.0 + cam_x * f * kx).round() as i32;
             let ri = (row0 - cam_u * f * ky).round() as i32;
-            if ci < 0 || ci >= w as i32 || ri < 0 || ri >= h as i32 { return; }
-            let cell = ri as usize * w + ci as usize;
+            if ci < 0 || ci >= cols as i32 || ri < 0 || ri >= rows as i32 { return; }
+            let cell = ri as usize * cols + ci as usize;
             if cam_d > zbuf[cell] {
                 zbuf[cell] = cam_d;
                 let nx1 = p.nx * cy - p.ny * sy;
@@ -222,44 +291,43 @@ pub fn run_rose() {
         let mut blurred = lum_buf.clone();
         for _ in 0..2 {
             let mut next = blurred.clone();
-            for y in 0..h as i32 {
-                for x in 0..w as i32 {
+            for y in 0..rows as i32 {
+                for x in 0..cols as i32 {
                     let mut sum = 0.0f32;
                     let mut cnt = 0.0f32;
                     for dy in -1i32..=1 {
                         for dx in -1i32..=1 {
                             let ny = y + dy;
                             let nx = x + dx;
-                            if ny >= 0 && ny < h as i32 && nx >= 0 && nx < w as i32 {
-                                sum += blurred[ny as usize * w + nx as usize];
+                            if ny >= 0 && ny < rows as i32 && nx >= 0 && nx < cols as i32 {
+                                sum += blurred[ny as usize * cols + nx as usize];
                                 cnt += 1.0;
                             }
                         }
                     }
-                    next[y as usize * w + x as usize] = sum / cnt;
+                    next[y as usize * cols + x as usize] = sum / cnt;
                 }
             }
             blurred = next;
         }
 
-        let phrase: Vec<char> = PHRASE.chars().collect();
-        let plen = phrase.len();
-        let mut out = String::with_capacity(w * h * 32);
-        out.push_str("\x1B[H");
-
-        for y in 0..h {
-            for x in 0..w {
-                let idx = y * w + x;
+        canvas.clear();
+        for y in 0..rows {
+            for x in 0..cols {
+                let idx = y * cols + x;
                 let mat = mat_buf[idx];
+                let phrase_char = char_for_phrase(phrase_idx[idx]);
+
                 if mat == usize::MAX {
-                    out.push(' ');
+                    let r8 = 12u8;
+                    let g8 = 18u8;
+                    let b8 = 32u8;
+                    canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
+                                      (r8, g8, b8), FONT_SCALE);
                     continue;
                 }
+
                 let lum = blurred[idx];
-                if lum < 0.02 {
-                    out.push(' ');
-                    continue;
-                }
                 let spec = spec_buf[idx];
                 let shade = shade_buf[idx];
                 let pal = PALETTE[mat];
@@ -275,24 +343,15 @@ pub fn run_rose() {
                      pal[1][2] + (pal[2][2] - pal[1][2]) * hi)
                 };
                 let glow = spec * shade * 45.0;
-                let r = ((rr + glow).clamp(0.0, 255.0) as u8) & 0xF8;
-                let g = ((gg + glow).clamp(0.0, 255.0) as u8) & 0xF8;
-                let b = ((bb + glow).clamp(0.0, 255.0) as u8) & 0xF8;
-                let cidx = ((lum * (plen as f32 - 1.0)) as usize).min(plen - 1);
-                let ch = phrase[cidx];
-                out.push_str(&format!("\x1B[38;2;{};{};{}m{}", r, g, b, ch));
+                let r8 = ((rr + glow).clamp(0.0, 255.0) as u8) & 0xF8;
+                let g8 = ((gg + glow).clamp(0.0, 255.0) as u8) & 0xF8;
+                let b8 = ((bb + glow).clamp(0.0, 255.0) as u8) & 0xF8;
+                canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
+                                  (r8, g8, b8), FONT_SCALE);
             }
-            out.push('\n');
         }
-        out.push_str("\x1B[0m");
-        print!("{}", out);
-        io::stdout().flush().unwrap();
 
-        let elapsed = now.elapsed();
-        let target = Duration::from_millis(33);
-        if target > elapsed {
-            thread::sleep(target - elapsed);
-        }
+        window.update_with_buffer(&canvas.buf, W, H).unwrap();
     }
 }
 

@@ -1,4 +1,5 @@
 mod rose;
+mod tree;
 
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, GenericImageView};
@@ -77,7 +78,7 @@ fn get_pixel(img: &DynamicImage, x: i32, y: i32) -> Option<(u8, u8, u8)> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: {} <path> | --rose", args[0]);
+        eprintln!("Usage: {} <path> | --rose | --tree", args[0]);
         std::process::exit(1);
     }
 
@@ -86,6 +87,11 @@ fn main() {
         io::stdout().flush().unwrap();
         let _guard = TerminalGuard;
         rose::run_rose();
+        return;
+    }
+
+    if args[1] == "--tree" {
+        tree::run_tree();
         return;
     }
 
