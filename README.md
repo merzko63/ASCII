@@ -9,7 +9,7 @@
 
 **Rose**
 
-<img width="400" src="https://github.com/user-attachments/assets/53487cbc-f652-4e78-9768-467a48201f7f" />
+<img width="400" src="https://github.com/user-attachments/assets/4298419d-afcf-4e4b-ba32-1fb8a35b587d" />
 
 > cargo run -- --rose
 
