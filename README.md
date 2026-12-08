@@ -5,8 +5,6 @@
 
 **Christmas tree**
 
-
-
 > cargo run -- --tree
 
 **Rose**
