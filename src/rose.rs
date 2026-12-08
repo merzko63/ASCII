@@ -14,6 +14,7 @@ const CAM_DIST: f32 = 7.0;
 const HEAD: f32 = 0.56;
 const STEM_LEN: f32 = 2.4;
 const BG: u32 = 0x0003050A;
+const BG_TEXT: (u8, u8, u8) = (0, 0, 0);
 
 const MAT_PETAL: usize = 0;
 const MAT_RIM: usize = 1;
@@ -43,6 +44,11 @@ struct Pt {
 
 fn char_for_phrase(i: usize) -> char {
     PHRASE.chars().nth(i % PHRASE.chars().count()).unwrap_or(' ')
+}
+
+fn smoothstep(u: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
 }
 
 struct Canvas {
@@ -79,6 +85,80 @@ impl Canvas {
     }
 }
 
+struct Sparkle {
+    x: f32,
+    y: f32,
+    z: f32,
+    phase: f32,
+    speed: f32,
+    size: f32,
+}
+
+struct ScreenStar {
+    col: usize,
+    row: usize,
+    phase: f32,
+    speed: f32,
+    bright: f32,
+    glyph: char,
+}
+
+struct Rng(u64);
+impl Rng {
+    fn new(seed: u64) -> Self { Rng(seed) }
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0
+    }
+    fn f32(&mut self) -> f32 { ((self.next_u64() >> 33) as f32) / ((1u64 << 31) as f32) }
+    fn range(&mut self, a: f32, b: f32) -> f32 { a + (b - a) * self.f32() }
+}
+
+fn build_sparkles() -> Vec<Sparkle> {
+    let mut rng = Rng::new(42);
+    let mut v = Vec::with_capacity(220);
+    for _ in 0..220 {
+        let theta = rng.range(0.0, TAU);
+        let phi = rng.range(-1.2, 1.2);
+        let r = rng.range(1.6, 4.2);
+        let x = r * phi.cos() * theta.cos();
+        let z = r * phi.cos() * theta.sin();
+        let y = r * phi.sin() * 0.9 + 0.2;
+        v.push(Sparkle {
+            x, y, z,
+            phase: rng.range(0.0, TAU),
+            speed: rng.range(0.4, 1.6),
+            size: rng.range(0.6, 1.4),
+        });
+    }
+    v
+}
+
+fn build_screen_stars(cols: usize, rows: usize) -> Vec<ScreenStar> {
+    let mut rng = Rng::new(2024);
+    let mut v = Vec::with_capacity(cols * rows / 8);
+    let count = (cols * rows / 8).max(80);
+    for _ in 0..count {
+        let col = (rng.f32() * cols as f32) as usize;
+        let row = (rng.f32() * rows as f32) as usize;
+        let glyph = match rng.f32() {
+            x if x < 0.45 => '.',
+            x if x < 0.75 => '+',
+            x if x < 0.93 => '*',
+            _ => '\'',
+        };
+        v.push(ScreenStar {
+            col: col.min(cols - 1),
+            row: row.min(rows - 1),
+            phase: rng.range(0.0, TAU),
+            speed: rng.range(0.5, 3.0),
+            bright: rng.range(0.3, 1.0),
+            glyph,
+        });
+    }
+    v
+}
+
 pub fn run_rose() {
     let cols = W / CW;
     let rows = H / CH;
@@ -86,6 +166,8 @@ pub fn run_rose() {
     let light = norm3([-0.45, 0.60, 0.66]);
     let half_v = norm3([light[0], light[1] + 1.0, light[2]]);
     let static_pts = build_static(STEM_LEN);
+    let sparkles = build_sparkles();
+    let screen_stars = build_screen_stars(cols, rows);
 
     let mut phrase_idx = vec![0usize; cols * rows];
     for y in 0..rows {
@@ -131,8 +213,6 @@ pub fn run_rose() {
 
         if !paused {
             time_accum += dt;
-            if !dragging && last_mouse.elapsed().as_secs_f32() > 2.0 {
-            }
         }
         let t = time_accum;
 
@@ -183,10 +263,10 @@ pub fn run_rose() {
                 let flip = if cnd < 0.0 { -1.0 } else { 1.0 };
                 cnx *= flip; cnd *= flip; cnu *= flip;
                 let diff = (cnx * light[0] + cnd * light[1] + cnu * light[2]).max(0.0);
-                let spec = (cnx * half_v[0] + cnd * half_v[1] + cnu * half_v[2]).max(0.0).powf(22.0);
-                let mut lum = 0.08 + 0.82 * diff * p.shade + 0.30 * spec * p.shade;
-                if p.mat == MAT_RIM { lum += 0.10; }
-                if p.mat == MAT_VEIN { lum += 0.08; }
+                let spec = (cnx * half_v[0] + cnd * half_v[1] + cnu * half_v[2]).max(0.0).powf(64.0);
+                let mut lum = 0.10 + 0.80 * diff * p.shade + 0.04 * spec * p.shade;
+                if p.mat == MAT_RIM { lum += 0.06; }
+                if p.mat == MAT_VEIN { lum += 0.05; }
                 let lum = lum.clamp(0.0, 1.0);
                 lum_buf[cell] = lum;
                 mat_buf[cell] = p.mat;
@@ -311,6 +391,53 @@ pub fn run_rose() {
             blurred = next;
         }
 
+        let mut star_buf = vec![0.0f32; cols * rows];
+        let mut star_char = vec![0u8; cols * rows];
+
+        for s in &sparkles {
+            let x1 = s.x * cy - s.z * sy;
+            let y1 = s.x * sy + s.z * cy;
+            let cam_x = x1;
+            let cam_d = -y1 * ce + s.y * se;
+            let cam_u = y1 * se + s.y * ce;
+            let f = CAM_DIST / (CAM_DIST - cam_d);
+            if CAM_DIST - cam_d < 0.5 { continue; }
+            let ci = (cols as f32 / 2.0 + cam_x * f * kx).round() as i32;
+            let ri = (row0 - cam_u * f * ky).round() as i32;
+            if ci < 0 || ci >= cols as i32 || ri < 0 || ri >= rows as i32 { continue; }
+            let cell = ri as usize * cols + ci as usize;
+            if cam_d > zbuf[cell] { continue; }
+            let tw = ((t * s.speed + s.phase).sin() * 0.5 + 0.5).powf(2.5);
+            let bright = tw * s.size;
+            if bright < 0.06 { continue; }
+            let ci_i = ci as usize;
+            let ri_i = ri as usize;
+            let mut cross_cells: Vec<(usize, usize)> = vec![(ri_i, ci_i)];
+            if bright > 0.35 {
+                if ci_i > 0 { cross_cells.push((ri_i, ci_i - 1)); }
+                if ci_i + 1 < cols { cross_cells.push((ri_i, ci_i + 1)); }
+                if ri_i > 0 { cross_cells.push((ri_i - 1, ci_i)); }
+                if ri_i + 1 < rows { cross_cells.push((ri_i + 1, ci_i)); }
+            }
+            if bright > 0.65 {
+                if ci_i > 1 { cross_cells.push((ri_i, ci_i - 2)); }
+                if ci_i + 2 < cols { cross_cells.push((ri_i, ci_i + 2)); }
+                if ri_i > 1 { cross_cells.push((ri_i - 2, ci_i)); }
+                if ri_i + 2 < rows { cross_cells.push((ri_i + 2, ci_i)); }
+            }
+            let glyph = if bright > 0.55 { b'*' } else if bright > 0.3 { b'+' } else { b'.' };
+            for (rr, cc) in cross_cells {
+                let idx = rr * cols + cc;
+                let dist = ((rr as i32 - ri_i as i32).abs() + (cc as i32 - ci_i as i32).abs()) as f32;
+                let falloff = if dist < 0.5 { 1.0 } else if dist < 1.5 { 0.55 } else { 0.3 };
+                let b = bright * falloff;
+                if b > star_buf[idx] {
+                    star_buf[idx] = b;
+                    star_char[idx] = glyph;
+                }
+            }
+        }
+
         canvas.clear();
         for y in 0..rows {
             for x in 0..cols {
@@ -319,16 +446,24 @@ pub fn run_rose() {
                 let phrase_char = char_for_phrase(phrase_idx[idx]);
 
                 if mat == usize::MAX {
-                    let r8 = 12u8;
-                    let g8 = 18u8;
-                    let b8 = 32u8;
-                    canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
-                                      (r8, g8, b8), FONT_SCALE);
+                    let sb = star_buf[idx];
+                    if sb > 0.04 {
+                        let ch = star_char[idx] as char;
+                        let base = (BG_TEXT.0 as u16, BG_TEXT.1 as u16, BG_TEXT.2 as u16);
+                        let add = (sb * 220.0).min(255.0) as u16;
+                        let r8 = (base.0 + add).min(255) as u8;
+                        let g8 = (base.1 + (add as f32 * 0.95) as u16).min(255) as u8;
+                        let b8 = (base.2 + (add as f32 * 1.05) as u16).min(255) as u8;
+                        canvas.draw_glyph(ch, x as i32 * CW as i32, y as i32 * CH as i32,
+                                          (r8, g8, b8), FONT_SCALE);
+                    } else {
+                        canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
+                                          BG_TEXT, FONT_SCALE);
+                    }
                     continue;
                 }
 
                 let lum = blurred[idx];
-                let spec = spec_buf[idx];
                 let shade = shade_buf[idx];
                 let pal = PALETTE[mat];
                 let lo = (lum / 0.55).clamp(0.0, 1.0);
@@ -342,13 +477,27 @@ pub fn run_rose() {
                      pal[1][1] + (pal[2][1] - pal[1][1]) * hi,
                      pal[1][2] + (pal[2][2] - pal[1][2]) * hi)
                 };
-                let glow = spec * shade * 45.0;
-                let r8 = ((rr + glow).clamp(0.0, 255.0) as u8) & 0xF8;
-                let g8 = ((gg + glow).clamp(0.0, 255.0) as u8) & 0xF8;
-                let b8 = ((bb + glow).clamp(0.0, 255.0) as u8) & 0xF8;
+                let _ = shade;
+
+                let r8 = (rr.clamp(0.0, 255.0) as u8) & 0xF8;
+                let g8 = (gg.clamp(0.0, 255.0) as u8) & 0xF8;
+                let b8 = (bb.clamp(0.0, 255.0) as u8) & 0xF8;
                 canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
                                   (r8, g8, b8), FONT_SCALE);
             }
+        }
+
+        for s in &screen_stars {
+            let idx = s.row * cols + s.col;
+            if mat_buf[idx] != usize::MAX || star_buf[idx] > 0.04 { continue; }
+            let tw = ((t * s.speed + s.phase).sin() * 0.5 + 0.5).powf(2.5);
+            let b = tw * s.bright;
+            if b < 0.05 { continue; }
+            let r8 = (b * 180.0) as u8;
+            let g8 = (b * 185.0) as u8;
+            let b8 = (b * 210.0) as u8;
+            canvas.draw_glyph(s.glyph, s.col as i32 * CW as i32, s.row as i32 * CH as i32,
+                              (r8, g8, b8), FONT_SCALE);
         }
 
         window.update_with_buffer(&canvas.buf, W, H).unwrap();
@@ -492,11 +641,6 @@ fn grid_normals(px: &[f32], py: &[f32], pz: &[f32], nx: usize, nt: usize) -> Vec
 
 fn bud_radius(x: f32, s: f32) -> f32 {
     (0.11 + 0.24 * (1.0 - s).powf(0.8)) * (std::f32::consts::PI * x.powf(0.62)).sin()
-}
-
-fn smoothstep(u: f32) -> f32 {
-    let u = u.clamp(0.0, 1.0);
-    u * u * (3.0 - 2.0 * u)
 }
 
 fn norm3(v: [f32; 3]) -> [f32; 3] {
