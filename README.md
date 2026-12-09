@@ -1,5 +1,7 @@
 ## This ASCII output
 
+ASCII output in pure Rust
+
 **Example**
 > cargo run -- src/img/melon.gif
 
