@@ -7,11 +7,13 @@ ASCII output in pure Rust
 
 **Christmas tree**
 
+<img src="images/ChristmasTree.gif" alt="Описание" width="400">
+
 > cargo run -- --tree
 
 **Rose**
 
-<img width="400" src="https://github.com/user-attachments/assets/4298419d-afcf-4e4b-ba32-1fb8a35b587d" />
+<img src="images/Rose.gif" alt="Описание" width="400">
 
 > cargo run -- --rose
 
