@@ -13,6 +13,7 @@ const RAMP: &[char] = &['.', ':', '-', '=', '+', '*', '#', '%', '@'];
 const GROUND_CHARS: &[char] = &['.', '.', ':', '*', '\''];
 const SNOW_CHARS: &[char] = &['*', '.', '+', '\''];
 const SPARK_CHARS: &[char] = &['*', '+', '.', '\''];
+const TINSEL_CHARS: &[char] = &['~', '-', '*', '+'];
 const BG: u32 = 0x0003040A;
 const AUTO_SPIN: f32 = 0.30;
 const CAM_DIST: f32 = 9.0;
@@ -26,7 +27,6 @@ const TREE_TOP: f32 = 4.0;
 const STAR_Y: f32 = 4.22;
 
 const GROUND: u8 = 1;
-const TRUNK: u8 = 2;
 const NEEDLE: u8 = 3;
 const LIGHT: u8 = 4;
 const ORN: u8 = 5;
@@ -34,6 +34,7 @@ const STAR: u8 = 6;
 const PRESENT: u8 = 7;
 const SNOW: u8 = 8;
 const SPARK: u8 = 9;
+const TINSEL: u8 = 10;
 
 const LIGHT_PAL: [[f32; 3]; 6] = [
     [1.00, 0.15, 0.10], [1.00, 0.75, 0.15], [0.20, 0.45, 1.00],
@@ -184,21 +185,6 @@ fn build_tree() -> Scene {
     }
     cloud.add(&p, &nrm, GROUND, &col, &t0, Some(&start), Some(&glyph), None, None);
 
-    let n = 1500;
-    let mut p = Vec::with_capacity(n); let mut nrm = Vec::with_capacity(n);
-    let mut col = Vec::with_capacity(n); let mut t0 = Vec::with_capacity(n);
-    let mut delay = Vec::with_capacity(n);
-    for _ in 0..n {
-        let th = rng.range(0.0, std::f32::consts::TAU);
-        let y = rng.range(0.0, 0.85);
-        let r = 0.2 * (1.0 + 0.07 * (th * 7.0 + y * 30.0).sin());
-        p.push([r * th.cos(), y, r * th.sin()]); nrm.push([th.cos(), 0.0, th.sin()]);
-        let m = rng.range(0.55, 0.85);
-        col.push([0.30 * m, 0.18 * m, 0.09 * m]);
-        t0.push(1.6 + y * 1.2); delay.push(tree_delay(y, &mut rng));
-    }
-    cloud.add(&p, &nrm, TRUNK, &col, &t0, None, None, Some(&delay), None);
-
     let dark = [0.02, 0.15, 0.05]; let light = [0.16, 0.48, 0.19]; let snow_white = [0.60, 0.66, 0.76];
     for &(yb, yt, rb) in &tiers {
         let h = yt - yb;
@@ -282,6 +268,30 @@ fn build_tree() -> Scene {
         }
     }
     cloud.add(&p, &nrm, LIGHT, &col, &t0, None, None, Some(&delay), Some(&seq));
+
+    let n_tinsel = 4500;
+    let mut p = Vec::new(); let mut nrm = Vec::new(); let mut col = Vec::new();
+    let mut t0 = Vec::new(); let mut delay = Vec::new(); let mut glyph = Vec::new();
+    for _ in 0..n_tinsel {
+        let s = rng.f32();
+        let y = 0.72 + s * (TREE_TOP - 0.9);
+        let th = s * std::f32::consts::TAU * 7.0 + rng.range(-0.35, 0.35);
+        let r = tier_radius(y, &tiers) + 0.055 + rng.range(-0.02, 0.02);
+        let yy = y + rng.range(-0.03, 0.03);
+        p.push([r * th.cos(), yy, r * th.sin()]);
+        nrm.push(normalize([th.cos(), 0.0, th.sin()]));
+        let m = rng.range(0.70, 1.05);
+        let cold = rng.f32() < 0.55;
+        if cold {
+            col.push([0.82 * m, 0.86 * m, 0.95 * m]);
+        } else {
+            col.push([1.00 * m, 0.88 * m, 0.45 * m]);
+        }
+        t0.push(comet_time(yy) + 0.35 + rng.f32() * 0.3);
+        delay.push(tree_delay(yy, &mut rng));
+        glyph.push(char_to_idx(*rng.choice(TINSEL_CHARS)));
+    }
+    cloud.add(&p, &nrm, TINSEL, &col, &t0, None, Some(&glyph), Some(&delay), None);
 
     let nbaub = 46;
     for j in 0..nbaub {
@@ -403,7 +413,7 @@ fn build_tree() -> Scene {
     }
 
     let move_dur: Vec<f32> = cloud.mat.iter().map(|&m| match m {
-        GROUND => 1.4, NEEDLE => 0.9, ORN => 0.55, STAR => 0.9, PRESENT => 1.1, _ => 0.0,
+        GROUND => 1.4, NEEDLE => 0.9, ORN => 0.55, STAR => 0.9, PRESENT => 1.1, TINSEL => 0.7, _ => 0.0,
     }).collect();
 
     Scene {
@@ -557,6 +567,27 @@ impl Canvas {
             }
         }
     }
+    fn draw_glyph_replace(&mut self, ch: char, x: i32, y: i32, rgb: (u8, u8, u8), scale: usize) {
+        let bits = match font8x8::BASIC_FONTS.get(ch) {
+            Some(b) => b,
+            None => return,
+        };
+        let col = ((rgb.0 as u32) << 16) | ((rgb.1 as u32) << 8) | (rgb.2 as u32);
+        for (row, byte) in bits.iter().enumerate() {
+            for bit in 0..8 {
+                if byte & (1 << bit) != 0 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let px = x + (bit as i32) * scale as i32 + sx as i32;
+                            let py = y + (row as i32) * scale as i32 + sy as i32;
+                            if px < 0 || py < 0 || px >= self.w as i32 || py >= self.h as i32 { continue; }
+                            self.buf[py as usize * self.w + px as usize] = col;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn run_tree() {
@@ -627,6 +658,7 @@ fn draw_frame(canvas: &mut Canvas, scene: &Scene, renderer: &mut Renderer, t: f3
     let cols = W / CW;
     let rows = H / CH;
     let mut zbuf = vec![f32::INFINITY; cols * rows];
+    let mut mat_buf = vec![0u8; cols * rows];
 
     for i in 0..renderer.sky.c.len() {
         let c = renderer.sky.c[i]; let r = renderer.sky.r[i];
@@ -647,7 +679,7 @@ fn draw_frame(canvas: &mut Canvas, scene: &Scene, renderer: &mut Renderer, t: f3
         let k = if dur > 0.0 { ((t - t0) / dur).clamp(0.0, 1.0) } else { 1.0 };
         let e = match mat {
             PRESENT => ease_out_bounce(k),
-            NEEDLE | ORN | STAR => ease_out_back(k),
+            NEEDLE | ORN | STAR | TINSEL => ease_out_back(k),
             _ => ease_out_cubic(k),
         };
         let mut pos = [
@@ -679,6 +711,14 @@ fn draw_frame(canvas: &mut Canvas, scene: &Scene, renderer: &mut Renderer, t: f3
             glyph = Some(ch);
         }
 
+        if mat == TINSEL {
+            let shimmer = 0.70 + 0.30 * (t * 5.0 + scene.seq[i] * 0.0 + scene.delay[i] * 3.0).sin();
+            col = [col[0] * shimmer, col[1] * shimmer, col[2] * shimmer];
+            if scene.glyph[i] >= 0 {
+                glyph = Some(CHARSET[scene.glyph[i] as usize]);
+            }
+        }
+
         let age = (t - t0).max(0.0);
         let flash = if t >= t0 && (mat == LIGHT || mat == STAR) {
             (-age * 6.0).exp() * 0.15
@@ -704,11 +744,12 @@ fn draw_frame(canvas: &mut Canvas, scene: &Scene, renderer: &mut Renderer, t: f3
         let cell = r as usize * cols + c as usize;
         if zc >= zbuf[cell] { continue; }
         zbuf[cell] = zc;
+        mat_buf[cell] = mat;
 
         let n_world = Renderer::rotate(normal, yaw, pitch);
         let l_dir = [-0.5f32, 0.8, -0.6];
         let lam = (n_world[0] * l_dir[0] + n_world[1] * l_dir[1] + n_world[2] * l_dir[2]).clamp(0.0, 1.0);
-        let emissive = mat == LIGHT || mat == STAR || mat == SPARK;
+        let emissive = mat == LIGHT || mat == STAR || mat == SPARK || mat == TINSEL;
         let fog = (1.10 - (zc - (CAM_DIST - 3.0)) / 10.0).clamp(0.40, 1.0);
 
         let shade = if mat == GROUND || mat == SNOW {
@@ -716,7 +757,7 @@ fn draw_frame(canvas: &mut Canvas, scene: &Scene, renderer: &mut Renderer, t: f3
         } else if emissive {
             0.70
         } else {
-            0.10 + 0.45 * lam
+            0.10 + 1.75 * lam
         };
         let fog_k = if emissive { fog.max(0.70) } else { fog };
 
@@ -746,7 +787,12 @@ fn draw_frame(canvas: &mut Canvas, scene: &Scene, renderer: &mut Renderer, t: f3
         let g8 = (tm[1] * 255.0).clamp(0.0, 255.0) as u8;
         let b8 = (tm[2] * 255.0).clamp(0.0, 255.0) as u8;
         if r8 as u32 + g8 as u32 + b8 as u32 == 0 { continue; }
-        canvas.draw_glyph(ch, c * CW as i32, r * CH as i32, (r8, g8, b8), FONT_SCALE);
+
+        if mat == NEEDLE {
+            canvas.draw_glyph_replace(ch, c * CW as i32, r * CH as i32, (r8, g8, b8), FONT_SCALE);
+        } else {
+            canvas.draw_glyph(ch, c * CW as i32, r * CH as i32, (r8, g8, b8), FONT_SCALE);
+        }
     }
 
     for i in 0..renderer.snow.x.len() {
