@@ -1,6 +1,7 @@
+// src/main.rs
 mod rose;
 mod tree;
-
+mod fireworks;
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, GenericImageView};
 use std::env;
@@ -12,7 +13,6 @@ use terminal_size::{terminal_size, Height, Width};
 const PHRASE: &str = "The Love";
 
 struct TerminalGuard;
-
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         print!("\x1B[?1049l\x1B[?25h\x1B[0m");
@@ -78,10 +78,9 @@ fn get_pixel(img: &DynamicImage, x: i32, y: i32) -> Option<(u8, u8, u8)> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: {} <path> | --rose | --tree", args[0]);
+        eprintln!("Usage: {} <path> | --rose | --tree | --fireworks", args[0]);
         std::process::exit(1);
     }
-
     if args[1] == "--rose" {
         print!("\x1B[?1049h\x1B[?25l");
         io::stdout().flush().unwrap();
@@ -89,31 +88,28 @@ fn main() {
         rose::run_rose();
         return;
     }
-
     if args[1] == "--tree" {
         tree::run_tree();
         return;
     }
-
+    if args[1] == "--fireworks" {
+        fireworks::run_fireworks();
+        return;
+    }
     let path = &args[1];
     let original_frames = load_image(path);
-
     if original_frames.is_empty() {
         eprintln!("No frames loaded");
         std::process::exit(1);
     }
-
     let mut last_width = 0;
     let mut last_height = 0;
     let mut cached_frames: Vec<FrameData> = Vec::new();
     let mut offset_x = 0i32;
     let mut offset_y = 0i32;
-
     print!("\x1B[?1049h\x1B[?25l");
     io::stdout().flush().unwrap();
-
     let _guard = TerminalGuard;
-
     loop {
         let size = terminal_size();
         let (ascii_width, ascii_height) = if let Some((Width(w), Height(h))) = size {
@@ -123,21 +119,16 @@ fn main() {
         } else {
             (120, 40)
         };
-
         let size_changed = ascii_width != last_width || ascii_height != last_height;
-
         if size_changed {
             last_width = ascii_width;
             last_height = ascii_height;
-
             if ascii_width == 0 || ascii_height == 0 {
                 thread::sleep(Duration::from_millis(100));
                 continue;
             }
-
             let target_w = ascii_width;
             let target_h = ascii_height * 2;
-
             cached_frames = original_frames
                 .iter()
                 .map(|f| {
@@ -152,7 +143,6 @@ fn main() {
                     }
                 })
                 .collect();
-
             if let Some(first) = cached_frames.first() {
                 let (img_w, img_h) = first.img.dimensions();
                 offset_x = (ascii_width as i32 - img_w as i32) / 2;
@@ -164,12 +154,10 @@ fn main() {
                 };
             }
         }
-
         if cached_frames.is_empty() {
             thread::sleep(Duration::from_millis(10));
             continue;
         }
-
         for frame in &cached_frames {
             let cur_size = terminal_size();
             let (cur_w, cur_h) = if let Some((Width(w), Height(h))) = cur_size {
@@ -177,23 +165,17 @@ fn main() {
             } else {
                 (last_width, last_height)
             };
-
             if cur_w != last_width || cur_h != last_height {
                 break;
             }
-
             let start = Instant::now();
-
             print!("\x1B[H");
-
             let img = &frame.img;
             let mut output = String::with_capacity((ascii_width * ascii_height * 20) as usize);
-
             for y in 0..ascii_height {
                 for x in 0..ascii_width {
                     let px = x as i32 - offset_x;
                     let py = (y as i32 * 2) - offset_y;
-
                     if let Some((r, g, b)) = get_pixel(img, px, py) {
                         let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
                         let ramp_idx = ((lum / 255.0) * 255.0).clamp(0.0, 255.0) as usize;
@@ -205,12 +187,9 @@ fn main() {
                 }
                 output.push('\n');
             }
-
             output.push_str("\x1B[0m");
-
             print!("{}", output);
             io::stdout().flush().unwrap();
-
             let elapsed = start.elapsed();
             if frame.delay > elapsed {
                 thread::sleep(frame.delay - elapsed);
