@@ -14,7 +14,7 @@ ASCII output in pure Rust
 
 **Fireworks**
 
-> --fireworks
+> cargo run -- --fireworks
 
 **Rose**
 
