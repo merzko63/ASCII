@@ -2,18 +2,21 @@
 
 ASCII output in pure Rust
 
+<img src="images/Rose.gif" alt="Описание" width="120">
+<img src="images/ChristmasTree.gif" alt="Описание" width="120">
+
 **Example**
 > cargo run -- src/img/melon.gif
 
 **Christmas tree**
 
-<img src="images/ChristmasTree.gif" alt="Описание" width="400">
-
 > cargo run -- --tree
 
-**Rose**
+**Fireworks**
 
-<img src="images/Rose.gif" alt="Описание" width="400">
+> --fireworks
+
+**Rose**
 
 > cargo run -- --rose
 
