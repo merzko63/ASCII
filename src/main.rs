@@ -1,4 +1,3 @@
-// src/main.rs
 mod rose;
 mod tree;
 mod fireworks;
