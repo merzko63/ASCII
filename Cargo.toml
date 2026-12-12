@@ -7,5 +7,4 @@ edition = "2024"
 image = { version = "0.25", features = ["gif"] }
 terminal_size = "0.4"
 minifb = "0.25"
-crossterm = "0.29.0"
 font8x8 = "0.3.1"

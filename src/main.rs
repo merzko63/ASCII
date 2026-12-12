@@ -1,6 +1,8 @@
 mod rose;
 mod tree;
 mod fireworks;
+mod lilies;
+
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, GenericImageView};
 use std::env;
@@ -77,7 +79,7 @@ fn get_pixel(img: &DynamicImage, x: i32, y: i32) -> Option<(u8, u8, u8)> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: {} <path> | --rose | --tree | --fireworks", args[0]);
+        eprintln!("Usage: {} <path> | --rose | --tree | --fireworks | --corvette", args[0]);
         std::process::exit(1);
     }
     if args[1] == "--rose" {
@@ -93,6 +95,13 @@ fn main() {
     }
     if args[1] == "--fireworks" {
         fireworks::run_fireworks();
+        return;
+    }
+    if args[1] == "--lilies" {
+        print!("\x1B[?1049h\x1B[?25l");
+        std::io::stdout().flush().unwrap();
+        let _guard = TerminalGuard;
+        lilies::run_lilies();
         return;
     }
     let path = &args[1];
