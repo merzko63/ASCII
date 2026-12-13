@@ -22,7 +22,3 @@ Blue lilies
 **Flower Rose**
 
 > cargo run -- --rose
-
-
-
-
