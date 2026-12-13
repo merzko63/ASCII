@@ -613,7 +613,7 @@ impl Renderer {
 pub fn run_lilies() {
     let scene = build_scene();
     let mut window = Window::new(
-        "ASCII Blue Lily",
+        "Blue Lily",
         1100,
         900,
         WindowOptions { resize: true, ..WindowOptions::default() },
