@@ -1,5 +1,8 @@
 use font8x8::UnicodeFonts;
 use minifb::{Key, Window, WindowOptions};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const WORLD_W: f32 = 1000.0;
@@ -91,6 +94,34 @@ fn sway(t: f32, x: f32, y: f32) -> V2 {
     V2::new(x + dx, y)
 }
 
+fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: i32) {
+    let r = r as usize;
+    if r == 0 { dst.copy_from_slice(src); return; }
+    let mut tmp = vec![0f32; w * h];
+    for y in 0..h {
+        let mut sum = 0f32;
+        let mut count = 0usize;
+        for x in 0..w + r {
+            if x < w { sum += src[y * w + x]; count += 1; }
+            if x >= r * 2 + 1 { sum -= src[y * w + x - r * 2 - 1]; count -= 1; }
+            if x >= r {
+                tmp[y * w + x - r] = sum / count.max(1) as f32;
+            }
+        }
+    }
+    for x in 0..w {
+        let mut sum = 0f32;
+        let mut count = 0usize;
+        for y in 0..h + r {
+            if y < h { sum += tmp[y * w + x]; count += 1; }
+            if y >= r * 2 + 1 { sum -= tmp[(y - r * 2 - 1) * w + x]; count -= 1; }
+            if y >= r {
+                dst[(y - r) * w + x] = sum / count.max(1) as f32;
+            }
+        }
+    }
+}
+
 struct Canvas {
     buf: Vec<u32>,
     w: usize,
@@ -120,23 +151,6 @@ impl Canvas {
         let (sx, sy) = self.to_screen(x, y);
         if sx >= 0 && sy >= 0 && (sx as usize) < self.w && (sy as usize) < self.h {
             self.buf[sy as usize * self.w + sx as usize] = col;
-        }
-    }
-    fn put_add(&mut self, x: f32, y: f32, col: u32) {
-        let (sx, sy) = self.to_screen(x, y);
-        if sx >= 0 && sy >= 0 && (sx as usize) < self.w && (sy as usize) < self.h {
-            let idx = sy as usize * self.w + sx as usize;
-            let old = self.buf[idx];
-            let r = (col >> 16) & 0xFF;
-            let g = (col >> 8) & 0xFF;
-            let b = col & 0xFF;
-            let or = (old >> 16) & 0xFF;
-            let og = (old >> 8) & 0xFF;
-            let ob = old & 0xFF;
-            let nr = (or + r).min(255);
-            let ng = (og + g).min(255);
-            let nb = (ob + b).min(255);
-            self.buf[idx] = (nr << 16) | (ng << 8) | nb;
         }
     }
     fn glyph_set(&mut self, ch: char, x: i32, y: i32, rgb: (u8, u8, u8), scale: usize) {
@@ -178,7 +192,6 @@ struct Bud {
     dir: f32,
     len: f32,
     width: f32,
-    squash: f32,
     twist: f32,
     droop: f32,
     grow: f32,
@@ -231,7 +244,6 @@ fn build_scene() -> Scene {
         dir,
         len: 230.0 + r.range(0.0, 40.0),
         width: 36.0 + r.range(0.0, 8.0),
-        squash: 0.6 + r.range(0.0, 0.25),
         twist: (r.f32() - 0.5) * 0.8,
         droop: rad((if dir > rad(-90.0) { 1.0 } else { -1.0 }) * (15.0 + r.range(0.0, 20.0))),
         grow: BUD_START + r.range(0.0, 0.6),
@@ -455,6 +467,7 @@ struct Renderer {
     cell_h: f32,
     off: Canvas,
     screen: Canvas,
+    glow_cache: RefCell<HashMap<(char, i32), Rc<Vec<f32>>>>,
 }
 
 impl Renderer {
@@ -471,7 +484,37 @@ impl Renderer {
             cell_h,
             off: Canvas::new(cols, rows),
             screen: Canvas::new(w, h),
+            glow_cache: RefCell::new(HashMap::new()),
         }
+    }
+
+    fn glow_mask(&self, ch: char, radius: i32) -> Option<Rc<Vec<f32>>> {
+        let mut cache = self.glow_cache.borrow_mut();
+        let key = (ch, radius);
+        if let Some(m) = cache.get(&key) {
+            return Some(m.clone());
+        }
+        let bits = font8x8::BASIC_FONTS.get(ch)?;
+        let pad = radius;
+        let mw = (8 + pad * 2) as usize;
+        let mh = (8 + pad * 2) as usize;
+        let mut mask = vec![0f32; mw * mh];
+        for (row, byte) in bits.iter().enumerate() {
+            for bit in 0..8 {
+                if byte & (1 << bit) == 0 { continue; }
+                let mx = bit as i32 + pad;
+                let my = row as i32 + pad;
+                if mx >= 0 && my >= 0 && (mx as usize) < mw && (my as usize) < mh {
+                    mask[my as usize * mw + mx as usize] = 1.0;
+                }
+            }
+        }
+        let mut tmp = vec![0f32; mw * mh];
+        box_blur(&mask, &mut tmp, mw, mh, radius);
+        box_blur(&tmp, &mut mask, mw, mh, radius);
+        let rc = Rc::new(mask);
+        cache.insert(key, rc.clone());
+        Some(rc)
     }
 
     fn render(&mut self, scene: &Scene, t: f32) {
@@ -491,6 +534,8 @@ impl Renderer {
         let flick = (t * 8.0) as u32;
         let n = RAMP.len() - 1;
 
+        let glow_radius = (self.cell_h * 0.55).max(2.0) as i32;
+
         for y in 0..self.rows {
             for x in 0..self.cols {
                 let i = y * self.cols + x;
@@ -506,7 +551,9 @@ impl Renderer {
 
                 let v = m as f32 / 255.0;
 
-                let h = ((x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663) ^ flick.wrapping_mul(83492791));
+                let h = (x as u32).wrapping_mul(73856093)
+                    ^ (y as u32).wrapping_mul(19349663)
+                    ^ flick.wrapping_mul(83492791);
                 let j = if h % 7 == 0 { if h & 8 != 0 { 1 } else { -1 } } else { 0 };
                 let mut idx = ((v.powf(0.7) * n as f32).round() as i32 + j) as usize;
                 idx = idx.clamp(1, n);
@@ -515,17 +562,40 @@ impl Renderer {
                 let bx = (x as f32 * self.cell_w) as i32;
                 let by = (y as f32 * self.cell_h) as i32;
 
-                let glow_alpha = 0.42f32;
-                let gr = (r as f32 * glow_alpha) as u32;
-                let gg = (g as f32 * glow_alpha) as u32;
-                let gb = (b as f32 * glow_alpha) as u32;
-                let glow_col = (gr << 16) | (gg << 8) | gb;
+                let glow_intensity = 0.35 + 0.45 * v;
+                let (cr, cg, cb) = (r as u8, g as u8, b as u8);
 
-                let g_w = (self.cell_w * 0.5) as i32;
-                let g_h = (self.cell_h * 0.5) as i32;
-                for dy in -g_h..=g_h {
-                    for dx in -g_w..=g_w {
-                        self.screen.put_add((bx + dx) as f32, (by + dy) as f32, glow_col);
+                let fr = cr as f32 * glow_intensity;
+                let fg = cg as f32 * glow_intensity;
+                let fb = cb as f32 * glow_intensity;
+                let base_x = bx - glow_radius;
+                let base_y = by - glow_radius;
+
+                if let Some(mask) = self.glow_mask(ch, glow_radius) {
+                    let mw = (8 + glow_radius * 2) as usize;
+                    let mh = (8 + glow_radius * 2) as usize;
+                    let sw = self.screen.w;
+                    let sh = self.screen.h;
+                    let sbuf = &mut self.screen.buf;
+                    for my in 0..mh {
+                        for mx in 0..mw {
+                            let a = mask[my * mw + mx];
+                            if a <= 0.01 { continue; }
+                            let px2 = base_x + mx as i32;
+                            let py2 = base_y + my as i32;
+                            if px2 < 0 || py2 < 0 || (px2 as usize) >= sw || (py2 as usize) >= sh {
+                                continue;
+                            }
+                            let sidx = py2 as usize * sw + px2 as usize;
+                            let old = sbuf[sidx];
+                            let or = ((old >> 16) & 0xFF) as f32;
+                            let og = ((old >> 8) & 0xFF) as f32;
+                            let ob = (old & 0xFF) as f32;
+                            let nr = (or + fr * a).min(255.0) as u32;
+                            let ng = (og + fg * a).min(255.0) as u32;
+                            let nb = (ob + fb * a).min(255.0) as u32;
+                            sbuf[sidx] = (nr << 16) | (ng << 8) | nb;
+                        }
                     }
                 }
 
