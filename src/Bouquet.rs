@@ -4,8 +4,7 @@ use std::time::{Duration, Instant};
 
 const BG: u32 = 0x00030205;
 
-const TARGET_COLS: usize = 110;
-const FONT_SCALE: usize = 3;
+const FONT_SCALE: usize = 2;
 const S: usize = 3;
 
 const CHAR_SETS: [&[char]; 10] = [
@@ -168,11 +167,11 @@ fn build_bouquet(_seed: u32, hu: f32) -> Bouquet {
     f.rot = 0.18; f.c = [0x450A0A, 0xDC2626, 0xF87171]; flowers.push(f);
 
     let mut f = Flower::new(5, 0.23, hu * 0.61, 0.090, 0.16, base_by, 0.47, 601);
-    f.rot = -0.22; f.c = [0x475569, 0xF8FAFC, 0xFFFFFF]; flowers.push(f);
+    f.rot = -0.22; f.c = [0x475569, 0xDCE6FF, 0xEEF3FF]; flowers.push(f);
     let mut f = Flower::new(5, 0.43, hu * 0.66, 0.084, 0.10, base_by, 0.49, 602);
-    f.rot = 0.04; f.c = [0x475569, 0xF8FAFC, 0xFFFFFF]; flowers.push(f);
+    f.rot = 0.04; f.c = [0x475569, 0xDCE6FF, 0xEEF3FF]; flowers.push(f);
     let mut f = Flower::new(5, 0.58, hu * 0.68, 0.078, 0.12, base_by, 0.51, 603);
-    f.rot = 0.16; f.c = [0x475569, 0xF8FAFC, 0xFFFFFF]; flowers.push(f);
+    f.rot = 0.16; f.c = [0x475569, 0xDCE6FF, 0xEEF3FF]; flowers.push(f);
 
     let mut head_order: Vec<usize> = (0..flowers.len()).collect();
     head_order.sort_by(|&a, &b| flowers[a].y.partial_cmp(&flowers[b].y).unwrap());
@@ -413,7 +412,7 @@ fn draw_daisy(c: &mut Canvas, f: &Flower, b: f32, time: f32, sc: f32, off: V2) {
             let t = k as f32 / 3.0;
             let a = catmull(p0, p1, p2, p3, t);
             let b2 = catmull(p0, p3, p2, p1, t);
-            let col = lerp_col(0x64748B, 0xFFFFFF, t);
+            let col = lerp_col(0x64748B, 0xE0E8FF, t);
             c.line(a, b2, 1.2, col);
         }
     }
@@ -435,7 +434,7 @@ fn draw_lavender(c: &mut Canvas, f: &Flower, b: f32, _time: f32, sc: f32, off: V
             let offy = ty + (fl as f32 - floret_count as f32 / 2.0) * 0.006 * sc;
             let px = ox + offx;
             let py = oy + offy;
-            c.fill_ellipse(px, py, 1.4, 0.8, 0x9333EA);
+            c.fill_ellipse(px, py, 1.2, 0.7, 0xB44CF0);
         }
     }
 }
@@ -454,7 +453,7 @@ fn draw_bud(c: &mut Canvas, f: &Flower, b: f32, time: f32, sc: f32, off: V2) {
             let left = catmull(V2::new(0.0, 0.0), V2::new(-w * 1.1, -l * 0.28), V2::new(-w * 0.95, -l * 0.78), V2::new(0.0, -l), t).rot(a).add(V2::new(ox, oy));
             let right = catmull(V2::new(0.0, 0.0), V2::new(w * 1.1, -l * 0.28), V2::new(w * 0.95, -l * 0.78), V2::new(0.0, -l), t).rot(a).add(V2::new(ox, oy));
             let col = if t < 0.3 { f.c[0] } else if t < 0.7 { f.c[1] } else { f.c[2] };
-            c.line(left, right, 1.5, col);
+            c.line(left, right, 1.2, col);
         }
     }
 }
@@ -491,7 +490,7 @@ fn draw_leaf(c: &mut Canvas, lf: &Leaf, flowers: &[Flower], t: f32, time: f32, w
         let rx = wid * 0.85 * (1.0 - tt) + wid * 0.95 * tt;
         let yy = len * tt;
         let col = if tt < 0.5 { lf.c[0] } else { lf.c[1] };
-        c.line(rot(lx, yy), rot(rx, yy), 1.2, col);
+        c.line(rot(lx, yy), rot(rx, yy), 1.0, col);
     }
 }
 
@@ -505,8 +504,8 @@ fn draw_stems(c: &mut Canvas, flowers: &[Flower], t: f32, sc: f32, off: V2) {
             let p = bez(f, g * k as f32 / segments as f32);
             let a = V2::new(prev.x * sc + off.x, prev.y * sc + off.y);
             let b = V2::new(p.x * sc + off.x, p.y * sc + off.y);
-            c.line(a, b, 4.0, 0x051206);
-            c.line(a, b, 2.0, f.stem_col);
+            c.line(a, b, 3.0, 0x051206);
+            c.line(a, b, 1.5, f.stem_col);
             prev = p;
         }
     }
@@ -545,19 +544,20 @@ struct Renderer {
 
 impl Renderer {
     fn new(w: usize, h: usize) -> Self {
-        let cw = (w as f32) / TARGET_COLS as f32;
+        let cw = 6.0;
+        let cols = ((w as f32 / cw).round() as usize).max(40);
         let ch = cw * 1.20;
-        let cols = TARGET_COLS;
         let rows = (h as f32 / ch).ceil() as usize;
-        Renderer { cols, rows, cw, ch, samples: S, w, h }
+        Renderer { cols, rows, cw: w as f32 / cols as f32, ch, samples: S, w, h }
     }
 
     fn resize(&mut self, w: usize, h: usize) {
         if w == self.w && h == self.h { return; }
         self.w = w; self.h = h;
-        self.cw = (w as f32) / TARGET_COLS as f32;
+        let cw = 6.0;
+        self.cols = ((w as f32 / cw).round() as usize).max(40);
+        self.cw = w as f32 / self.cols as f32;
         self.ch = self.cw * 1.20;
-        self.cols = TARGET_COLS;
         self.rows = (h as f32 / self.ch).ceil() as usize;
     }
 
@@ -604,9 +604,17 @@ impl Renderer {
                     k = (k + (frame_no as usize >> 3)) % chars.len();
                 }
 
-                let cr = rr.min(255.0) as u8;
-                let cg = gg.min(255.0) as u8;
-                let cb = bb.min(255.0) as u8;
+                let cr0 = rr.min(255.0);
+                let cg0 = gg.min(255.0);
+                let cb0 = bb.min(255.0);
+
+                let mx = cr0.max(cg0).max(cb0);
+                let gray = (cr0 + cg0 + cb0) / 3.0;
+                let sat_boost = if mx > 10.0 { 1.35 } else { 1.0 };
+                let cr = (gray + (cr0 - gray) * sat_boost).clamp(0.0, 255.0) as u8;
+                let cg = (gray + (cg0 - gray) * sat_boost).clamp(0.0, 255.0) as u8;
+                let cb = (gray + (cb0 - gray) * sat_boost).clamp(0.0, 255.0) as u8;
+
                 let gx = (col as f32 * self.cw) as i32;
                 let gy = (r as f32 * self.ch) as i32;
                 draw_glyph_into(&mut out, chars[k], gx, gy, (cr, cg, cb), FONT_SCALE, self.w, self.h);
