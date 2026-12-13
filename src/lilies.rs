@@ -9,7 +9,7 @@ const WORLD_W: f32 = 1000.0;
 const WORLD_H: f32 = 1100.0;
 const FPS: f32 = 30.0;
 
-const RAMP: &[u8] = b" .:-=+*cxoaX#%&@";
+const RAMP: &[u8] = b" .:-=+*cxoaXVZBN#%&@";
 
 const PAL_PETAL: [f32; 3] = [0x55 as f32, 0x88 as f32, 0xFF as f32];
 const PAL_EDGE: [f32; 3] = [0x88 as f32, 0xAA as f32, 0xFF as f32];
@@ -212,25 +212,25 @@ fn build_scene() -> Scene {
 
     let bx = 620.0;
     let tx = 500.0;
-    let ty = 380.0;
+    let ty = 520.0;
     let pts = [
         V2::new(bx, 1200.0),
-        V2::new(bx - 40.0, 980.0),
-        V2::new(lerp(bx, tx, 0.4) - 120.0, ty + 260.0),
+        V2::new(bx - 40.0, 1000.0),
+        V2::new(lerp(bx, tx, 0.4) - 120.0, ty + 220.0),
         V2::new(tx, ty),
     ];
     let stem = Stem { pts, start: STEM_START };
 
     let mut leaves = Vec::new();
-    let n = 7;
+    let n = 3;
     for j in 0..n {
-        let t = 0.18 + (j as f32 / n as f32) * 0.55 + r.range(0.0, 0.04);
+        let t = 0.22 + (j as f32 / n as f32) * 0.48 + r.range(0.0, 0.04);
         let side = if j % 2 == 0 { -1.0 } else { 1.0 };
         leaves.push(Leaf {
             t,
             side,
-            len: 110.0 + r.range(0.0, 70.0),
-            w: 16.0 + r.range(0.0, 8.0),
+            len: 130.0 + r.range(0.0, 70.0),
+            w: 18.0 + r.range(0.0, 8.0),
             spread: rad(28.0 + r.range(0.0, 26.0)),
             start: LEAF_START + t * 1.5 + r.range(0.0, 0.3),
             tint: r.f32(),
@@ -242,8 +242,8 @@ fn build_scene() -> Scene {
     for v in rnd.iter_mut() { *v = r.f32(); }
     let bud = Bud {
         dir,
-        len: 230.0 + r.range(0.0, 40.0),
-        width: 36.0 + r.range(0.0, 8.0),
+        len: 330.0 + r.range(0.0, 50.0),   // was 230.0 -> bigger flower
+        width: 52.0 + r.range(0.0, 10.0),  // was 36.0  -> bigger flower
         twist: (r.f32() - 0.5) * 0.8,
         droop: rad((if dir > rad(-90.0) { 1.0 } else { -1.0 }) * (15.0 + r.range(0.0, 20.0))),
         grow: BUD_START + r.range(0.0, 0.6),
@@ -453,7 +453,7 @@ fn draw_bud(canvas: &mut Canvas, b: &Bud, scene: &Scene, t: f32) {
 
 fn draw_scene(canvas: &mut Canvas, scene: &Scene, t: f32) {
     let sp = stem_progress(&scene.stem, t);
-    stroke_curve(canvas, scene.stem.pts, 0.0, sp, 3.0, 0x6ACA5A, t);
+    stroke_curve(canvas, scene.stem.pts, 0.0, sp, 10.0, 0x6ACA5A, t);
     for lf in &scene.leaves {
         draw_leaf(canvas, lf, scene, t);
     }
@@ -639,7 +639,7 @@ pub fn run_lilies() {
             continue;
         }
         last = now;
-        let t = now.duration_since(t0).as_secs_f32();
+        let t = now.duration_since(t0).as_secs_f32() * 1.5;
 
         renderer.render(&scene, t);
 
