@@ -300,7 +300,7 @@ fn draw_leaf(canvas: &mut Canvas, lf: &Leaf, scene: &Scene, t: f32) {
     let c2: [f32; 3] = [0x4a as f32, 0xaa as f32, 0x48 as f32];
     let c3: [f32; 3] = [0x6a as f32, 0xcc as f32, 0x5a as f32];
 
-    let steps = 20;
+    let steps = 30;
     let dir = V2::new(ang.cos(), ang.sin());
     let perp = V2::new(-ang.sin(), ang.cos());
     let mut prev_l = s;
@@ -506,7 +506,6 @@ impl Renderer {
 
                 let v = m as f32 / 255.0;
 
-                // Мерцание для живости
                 let h = ((x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663) ^ flick.wrapping_mul(83492791));
                 let j = if h % 7 == 0 { if h & 8 != 0 { 1 } else { -1 } } else { 0 };
                 let mut idx = ((v.powf(0.7) * n as f32).round() as i32 + j) as usize;
