@@ -2,7 +2,7 @@ mod rose;
 mod tree;
 mod fireworks;
 mod lilies;
-mod Bouquet;
+mod bouquet;
 
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, GenericImageView};
@@ -55,7 +55,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
 
     if args.iter().any(|a| a == "--bouquet") {
-        Bouquet::run_Bouquet();
+        bouquet::run_Bouquet();
         return;
     }
     if args.iter().any(|a| a == "--tree") {
