@@ -1,5 +1,8 @@
 use font8x8::UnicodeFonts;
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const BG: u32 = 0x00030205;
@@ -71,6 +74,34 @@ fn lerp_col(a: u32, b: u32, t: f32) -> u32 {
     let g = (ag + (bg - ag) * t) as u32;
     let b2 = (ab + (bb - ab) * t) as u32;
     (r << 16) | (g << 8) | b2
+}
+
+fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: i32) {
+    let r = r as usize;
+    if r == 0 { dst.copy_from_slice(src); return; }
+    let mut tmp = vec![0f32; w * h];
+    for y in 0..h {
+        let mut sum = 0f32;
+        let mut count = 0usize;
+        for x in 0..w + r {
+            if x < w { sum += src[y * w + x]; count += 1; }
+            if x >= r * 2 + 1 { sum -= src[y * w + x - r * 2 - 1]; count -= 1; }
+            if x >= r {
+                tmp[y * w + x - r] = sum / count.max(1) as f32;
+            }
+        }
+    }
+    for x in 0..w {
+        let mut sum = 0f32;
+        let mut count = 0usize;
+        for y in 0..h + r {
+            if y < h { sum += tmp[y * w + x]; count += 1; }
+            if y >= r * 2 + 1 { sum -= tmp[(y - r * 2 - 1) * w + x]; count -= 1; }
+            if y >= r {
+                dst[(y - r) * w + x] = sum / count.max(1) as f32;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -540,6 +571,8 @@ struct Renderer {
     samples: usize,
     w: usize,
     h: usize,
+    screen: Canvas,
+    glow_cache: RefCell<HashMap<(char, i32), Rc<Vec<f32>>>>,
 }
 
 impl Renderer {
@@ -548,7 +581,11 @@ impl Renderer {
         let cols = ((w as f32 / cw).round() as usize).max(40);
         let ch = cw * 1.20;
         let rows = (h as f32 / ch).ceil() as usize;
-        Renderer { cols, rows, cw: w as f32 / cols as f32, ch, samples: S, w, h }
+        Renderer {
+            cols, rows, cw: w as f32 / cols as f32, ch, samples: S, w, h,
+            screen: Canvas::new(w, h),
+            glow_cache: RefCell::new(HashMap::new()),
+        }
     }
 
     fn resize(&mut self, w: usize, h: usize) {
@@ -559,13 +596,47 @@ impl Renderer {
         self.cw = w as f32 / self.cols as f32;
         self.ch = self.cw * 1.20;
         self.rows = (h as f32 / self.ch).ceil() as usize;
+        self.screen = Canvas::new(w, h);
     }
 
-    fn render(&self, src: &Canvas, win: &mut Window, frame_no: u64) {
+    fn glow_mask(&self, ch: char, radius: i32) -> Option<Rc<Vec<f32>>> {
+        let mut cache = self.glow_cache.borrow_mut();
+        let key = (ch, radius);
+        if let Some(m) = cache.get(&key) {
+            return Some(m.clone());
+        }
+        let bits = font8x8::BASIC_FONTS.get(ch)?;
+        let pad = radius;
+        let mw = (8 + pad * 2) as usize;
+        let mh = (8 + pad * 2) as usize;
+        let mut mask = vec![0f32; mw * mh];
+        for (row, byte) in bits.iter().enumerate() {
+            for bit in 0..8 {
+                if byte & (1 << bit) == 0 { continue; }
+                let mx = bit as i32 + pad;
+                let my = row as i32 + pad;
+                if mx >= 0 && my >= 0 && (mx as usize) < mw && (my as usize) < mh {
+                    mask[my as usize * mw + mx as usize] = 1.0;
+                }
+            }
+        }
+        let mut tmp = vec![0f32; mw * mh];
+        box_blur(&mask, &mut tmp, mw, mh, radius);
+        box_blur(&tmp, &mut mask, mw, mh, radius);
+        let rc = Rc::new(mask);
+        cache.insert(key, rc.clone());
+        Some(rc)
+    }
+
+    fn render(&mut self, src: &Canvas, win: &mut Window, frame_no: u64) {
         let mut out = vec![BG; self.w * self.h];
         let sw = src.w;
         let sh = src.h;
         let s = self.samples;
+
+        self.screen.buf.fill(BG);
+
+        let glow_radius = (self.ch * 0.55).max(2.0) as i32;
 
         for r in 0..self.rows {
             for col in 0..self.cols {
@@ -617,7 +688,55 @@ impl Renderer {
 
                 let gx = (col as f32 * self.cw) as i32;
                 let gy = (r as f32 * self.ch) as i32;
-                draw_glyph_into(&mut out, chars[k], gx, gy, (cr, cg, cb), FONT_SCALE, self.w, self.h);
+
+                let glow_intensity = 0.35 + 0.45 * v;
+                let fr = cr as f32 * glow_intensity;
+                let fg = cg as f32 * glow_intensity;
+                let fb = cb as f32 * glow_intensity;
+                let base_x = gx - glow_radius;
+                let base_y = gy - glow_radius;
+
+                if let Some(mask) = self.glow_mask(chars[k], glow_radius) {
+                    let mw = (8 + glow_radius * 2) as usize;
+                    let mh = (8 + glow_radius * 2) as usize;
+                    let sww = self.screen.w;
+                    let shh = self.screen.h;
+                    let sbuf = &mut self.screen.buf;
+                    for my in 0..mh {
+                        for mx in 0..mw {
+                            let a = mask[my * mw + mx];
+                            if a <= 0.01 { continue; }
+                            let px2 = base_x + mx as i32;
+                            let py2 = base_y + my as i32;
+                            if px2 < 0 || py2 < 0 || (px2 as usize) >= sww || (py2 as usize) >= shh {
+                                continue;
+                            }
+                            let sidx = py2 as usize * sww + px2 as usize;
+                            let old = sbuf[sidx];
+                            let or = ((old >> 16) & 0xFF) as f32;
+                            let og = ((old >> 8) & 0xFF) as f32;
+                            let ob = (old & 0xFF) as f32;
+                            let nr = (or + fr * a).min(255.0) as u32;
+                            let ng = (og + fg * a).min(255.0) as u32;
+                            let nb = (ob + fb * a).min(255.0) as u32;
+                            sbuf[sidx] = (nr << 16) | (ng << 8) | nb;
+                        }
+                    }
+                }
+
+                let kk = (1.25f32).min((40.0 + 215.0 * v) / mx.max(1.0));
+                let sr = ((cr as f32 * kk) as u32).min(255) & 0xF8;
+                let sg = ((cg as f32 * kk) as u32).min(255) & 0xF8;
+                let sb = ((cb as f32 * kk) as u32).min(255) & 0xF8;
+
+                draw_glyph_into(&mut self.screen.buf, chars[k], gx, gy, (sr as u8, sg as u8, sb as u8), FONT_SCALE, self.w, self.h);
+            }
+        }
+
+        for i in 0..out.len() {
+            let p = self.screen.buf[i];
+            if p != BG {
+                out[i] = p;
             }
         }
 
