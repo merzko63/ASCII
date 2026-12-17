@@ -9,7 +9,7 @@ const WORLD_W: f32 = 1000.0;
 const WORLD_H: f32 = 1100.0;
 const FPS: f32 = 30.0;
 
-const RAMP: &[u8] = b" .:-=+*cxoaXVZBN#%&@";
+const RAMP: &[u8] = b" .:-=+*cxoaXVZBNMDF#%&@";
 
 const PAL_PETAL: [f32; 3] = [0x55 as f32, 0x88 as f32, 0xFF as f32];
 const PAL_EDGE: [f32; 3] = [0x88 as f32, 0xAA as f32, 0xFF as f32];
