@@ -852,7 +852,7 @@ pub fn run_Bouquet() {
         let bouquet_w = bouquet_h / HU;
         let sc = bouquet_w / (HU * 1.36) * 1.4;
         let off = V2::new(
-            (win_w as f32 - bouquet_w) * 0.5,
+            (win_w as f32 - bouquet_w) * 0.5 + 30.0,
             (win_h as f32 - bouquet_h) * 0.5,
         );
 
