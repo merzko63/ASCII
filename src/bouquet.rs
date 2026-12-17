@@ -764,7 +764,7 @@ fn draw_glyph_into(buf: &mut [u32], ch: char, x: i32, y: i32, rgb: (u8, u8, u8),
 }
 
 pub fn run_Bouquet() {
-    let mut win_w: usize = 1100;
+    let mut win_w: usize = 1200;
     let mut win_h: usize = 900;
 
     let mut window = Window::new(
