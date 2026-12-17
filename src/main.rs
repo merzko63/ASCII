@@ -1,3 +1,7 @@
+#![allow(dead_code)]
+#![allow(unused_variables)]
+#![allow(unused_assignments)]
+#![allow(non_snake_case)]
 mod rose;
 mod tree;
 mod fireworks;
