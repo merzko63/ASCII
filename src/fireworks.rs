@@ -8,8 +8,8 @@ const CW: usize = 10;
 const CH: usize = 18;
 const FONT_SCALE: usize = 2;
 const BG: u32 = 0x00020308;
-const GRAVITY: f32 = 2.8;
-const DRAG: f32 = 0.25;
+const GRAVITY: f32 = 0.9;
+const DRAG: f32 = 0.55;
 const MAX_PARTICLES: usize = 4000;
 const MAX_TRAIL: usize = 6000;
 
