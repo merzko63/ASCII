@@ -74,6 +74,10 @@ fn main() {
         lilies::run_lilies();
         return;
     }
+    if args.iter().any(|a| a == "--rose") {
+        rose::run_rose();
+        return;
+    }
 
     let _guard = TerminalGuard;
     let path = args.get(1).map(|s| s.as_str()).unwrap_or("rose.gif");

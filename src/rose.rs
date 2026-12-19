@@ -51,6 +51,34 @@ fn smoothstep(u: f32) -> f32 {
     u * u * (3.0 - 2.0 * u)
 }
 
+fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: i32) {
+    let r = r as usize;
+    if r == 0 { dst.copy_from_slice(src); return; }
+    let mut tmp = vec![0f32; w * h];
+    for y in 0..h {
+        let mut sum = 0f32;
+        let mut count = 0usize;
+        for x in 0..w + r {
+            if x < w { sum += src[y * w + x]; count += 1; }
+            if x >= r * 2 + 1 { sum -= src[y * w + x - r * 2 - 1]; count -= 1; }
+            if x >= r {
+                tmp[y * w + x - r] = sum / count.max(1) as f32;
+            }
+        }
+    }
+    for x in 0..w {
+        let mut sum = 0f32;
+        let mut count = 0usize;
+        for y in 0..h + r {
+            if y < h { sum += tmp[y * w + x]; count += 1; }
+            if y >= r * 2 + 1 { sum -= tmp[(y - r * 2 - 1) * w + x]; count -= 1; }
+            if y >= r {
+                dst[(y - r) * w + x] = sum / count.max(1) as f32;
+            }
+        }
+    }
+}
+
 struct Canvas {
     buf: Vec<u32>,
     w: usize,
@@ -159,6 +187,28 @@ fn build_screen_stars(cols: usize, rows: usize) -> Vec<ScreenStar> {
     v
 }
 
+fn glow_mask_for(ch: char, radius: i32) -> Option<Vec<f32>> {
+    let bits = font8x8::BASIC_FONTS.get(ch)?;
+    let pad = radius;
+    let mw = (8 + pad * 2) as usize;
+    let mh = (8 + pad * 2) as usize;
+    let mut mask = vec![0f32; mw * mh];
+    for (row, byte) in bits.iter().enumerate() {
+        for bit in 0..8 {
+            if byte & (1 << bit) == 0 { continue; }
+            let mx = bit as i32 + pad;
+            let my = row as i32 + pad;
+            if mx >= 0 && my >= 0 && (mx as usize) < mw && (my as usize) < mh {
+                mask[my as usize * mw + mx as usize] = 1.0;
+            }
+        }
+    }
+    let mut tmp = vec![0f32; mw * mh];
+    box_blur(&mask, &mut tmp, mw, mh, radius);
+    box_blur(&tmp, &mut mask, mw, mh, radius);
+    Some(mask)
+}
+
 pub fn run_rose() {
     let cols = W / CW;
     let rows = H / CH;
@@ -175,6 +225,9 @@ pub fn run_rose() {
             phrase_idx[y * cols + x] = y * cols + x;
         }
     }
+
+    let glow_radius: i32 = 5;
+    let mut glow_cache: std::collections::HashMap<char, Vec<f32>> = std::collections::HashMap::new();
 
     let mut window = Window::new(
         "Rose",
@@ -369,26 +422,11 @@ pub fn run_rose() {
         }
 
         let mut blurred = lum_buf.clone();
+        let br = 2;
         for _ in 0..2 {
-            let mut next = blurred.clone();
-            for y in 0..rows as i32 {
-                for x in 0..cols as i32 {
-                    let mut sum = 0.0f32;
-                    let mut cnt = 0.0f32;
-                    for dy in -1i32..=1 {
-                        for dx in -1i32..=1 {
-                            let ny = y + dy;
-                            let nx = x + dx;
-                            if ny >= 0 && ny < rows as i32 && nx >= 0 && nx < cols as i32 {
-                                sum += blurred[ny as usize * cols + nx as usize];
-                                cnt += 1.0;
-                            }
-                        }
-                    }
-                    next[y as usize * cols + x as usize] = sum / cnt;
-                }
-            }
-            blurred = next;
+            let mut tmp = vec![0f32; cols * rows];
+            box_blur(&blurred, &mut tmp, cols, rows, br);
+            blurred = tmp;
         }
 
         let mut star_buf = vec![0.0f32; cols * rows];
@@ -439,11 +477,16 @@ pub fn run_rose() {
         }
 
         canvas.clear();
+
+        let mut glow_buf = vec![0u32; W * H];
+
         for y in 0..rows {
             for x in 0..cols {
                 let idx = y * cols + x;
                 let mat = mat_buf[idx];
                 let phrase_char = char_for_phrase(phrase_idx[idx]);
+                let bx = (x * CW) as i32;
+                let by = (y * CH) as i32;
 
                 if mat == usize::MAX {
                     let sb = star_buf[idx];
@@ -454,11 +497,44 @@ pub fn run_rose() {
                         let r8 = (base.0 + add).min(255) as u8;
                         let g8 = (base.1 + (add as f32 * 0.95) as u16).min(255) as u8;
                         let b8 = (base.2 + (add as f32 * 1.05) as u16).min(255) as u8;
-                        canvas.draw_glyph(ch, x as i32 * CW as i32, y as i32 * CH as i32,
-                                          (r8, g8, b8), FONT_SCALE);
+                        canvas.draw_glyph(ch, bx, by, (r8, g8, b8), FONT_SCALE);
+                        let gm = glow_cache.entry(ch).or_insert_with(|| {
+                            glow_mask_for(ch, glow_radius).unwrap_or_default()
+                        });
+                        if !gm.is_empty() {
+                            let mw = (8 + glow_radius * 2) as usize;
+                            let mh = (8 + glow_radius * 2) as usize;
+                            let scale = FONT_SCALE as i32;
+                            let gx0 = bx - glow_radius * scale;
+                            let gy0 = by - glow_radius * scale;
+                            let gi = 0.5;
+                            for my in 0..mh {
+                                for mx in 0..mw {
+                                    let a = gm[my * mw + mx];
+                                    if a <= 0.01 { continue; }
+                                    let px2 = gx0 + mx as i32 * scale;
+                                    let py2 = gy0 + my as i32 * scale;
+                                    for sy2 in 0..scale {
+                                        for sx2 in 0..scale {
+                                            let fx = px2 + sx2;
+                                            let fy = py2 + sy2;
+                                            if fx < 0 || fy < 0 || fx >= W as i32 || fy >= H as i32 { continue; }
+                                            let sidx = fy as usize * W + fx as usize;
+                                            let old = glow_buf[sidx];
+                                            let or = ((old >> 16) & 0xFF) as f32;
+                                            let og = ((old >> 8) & 0xFF) as f32;
+                                            let ob = (old & 0xFF) as f32;
+                                            let nr = (or + r8 as f32 * gi * a).min(255.0) as u32;
+                                            let ng = (og + g8 as f32 * gi * a).min(255.0) as u32;
+                                            let nb = (ob + b8 as f32 * gi * a).min(255.0) as u32;
+                                            glow_buf[sidx] = (nr << 16) | (ng << 8) | nb;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
-                        canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
-                                          BG_TEXT, FONT_SCALE);
+                        canvas.draw_glyph(phrase_char, bx, by, BG_TEXT, FONT_SCALE);
                     }
                     continue;
                 }
@@ -482,8 +558,43 @@ pub fn run_rose() {
                 let r8 = (rr.clamp(0.0, 255.0) as u8) & 0xF8;
                 let g8 = (gg.clamp(0.0, 255.0) as u8) & 0xF8;
                 let b8 = (bb.clamp(0.0, 255.0) as u8) & 0xF8;
-                canvas.draw_glyph(phrase_char, x as i32 * CW as i32, y as i32 * CH as i32,
-                                  (r8, g8, b8), FONT_SCALE);
+                canvas.draw_glyph(phrase_char, bx, by, (r8, g8, b8), FONT_SCALE);
+
+                let gm = glow_cache.entry(phrase_char).or_insert_with(|| {
+                    glow_mask_for(phrase_char, glow_radius).unwrap_or_default()
+                });
+                if !gm.is_empty() {
+                    let mw = (8 + glow_radius * 2) as usize;
+                    let mh = (8 + glow_radius * 2) as usize;
+                    let scale = FONT_SCALE as i32;
+                    let gx0 = bx - glow_radius * scale;
+                    let gy0 = by - glow_radius * scale;
+                    let gi = 0.35 + 0.45 * lum;
+                    for my in 0..mh {
+                        for mx in 0..mw {
+                            let a = gm[my * mw + mx];
+                            if a <= 0.01 { continue; }
+                            let px2 = gx0 + mx as i32 * scale;
+                            let py2 = gy0 + my as i32 * scale;
+                            for sy2 in 0..scale {
+                                for sx2 in 0..scale {
+                                    let fx = px2 + sx2;
+                                    let fy = py2 + sy2;
+                                    if fx < 0 || fy < 0 || fx >= W as i32 || fy >= H as i32 { continue; }
+                                    let sidx = fy as usize * W + fx as usize;
+                                    let old = glow_buf[sidx];
+                                    let or = ((old >> 16) & 0xFF) as f32;
+                                    let og = ((old >> 8) & 0xFF) as f32;
+                                    let ob = (old & 0xFF) as f32;
+                                    let nr = (or + r8 as f32 * gi * a).min(255.0) as u32;
+                                    let ng = (og + g8 as f32 * gi * a).min(255.0) as u32;
+                                    let nb = (ob + b8 as f32 * gi * a).min(255.0) as u32;
+                                    glow_buf[sidx] = (nr << 16) | (ng << 8) | nb;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -496,8 +607,60 @@ pub fn run_rose() {
             let r8 = (b * 180.0) as u8;
             let g8 = (b * 185.0) as u8;
             let b8 = (b * 210.0) as u8;
-            canvas.draw_glyph(s.glyph, s.col as i32 * CW as i32, s.row as i32 * CH as i32,
-                              (r8, g8, b8), FONT_SCALE);
+            let bx = (s.col * CW) as i32;
+            let by = (s.row * CH) as i32;
+            canvas.draw_glyph(s.glyph, bx, by, (r8, g8, b8), FONT_SCALE);
+            let gm = glow_cache.entry(s.glyph).or_insert_with(|| {
+                glow_mask_for(s.glyph, glow_radius).unwrap_or_default()
+            });
+            if !gm.is_empty() {
+                let mw = (8 + glow_radius * 2) as usize;
+                let mh = (8 + glow_radius * 2) as usize;
+                let scale = FONT_SCALE as i32;
+                let gx0 = bx - glow_radius * scale;
+                let gy0 = by - glow_radius * scale;
+                let gi = 0.3 + 0.4 * b;
+                for my in 0..mh {
+                    for mx in 0..mw {
+                        let a = gm[my * mw + mx];
+                        if a <= 0.01 { continue; }
+                        let px2 = gx0 + mx as i32 * scale;
+                        let py2 = gy0 + my as i32 * scale;
+                        for sy2 in 0..scale {
+                            for sx2 in 0..scale {
+                                let fx = px2 + sx2;
+                                let fy = py2 + sy2;
+                                if fx < 0 || fy < 0 || fx >= W as i32 || fy >= H as i32 { continue; }
+                                let sidx = fy as usize * W + fx as usize;
+                                let old = glow_buf[sidx];
+                                let or = ((old >> 16) & 0xFF) as f32;
+                                let og = ((old >> 8) & 0xFF) as f32;
+                                let ob = (old & 0xFF) as f32;
+                                let nr = (or + r8 as f32 * gi * a).min(255.0) as u32;
+                                let ng = (og + g8 as f32 * gi * a).min(255.0) as u32;
+                                let nb = (ob + b8 as f32 * gi * a).min(255.0) as u32;
+                                glow_buf[sidx] = (nr << 16) | (ng << 8) | nb;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for i in 0..W * H {
+            let g = glow_buf[i];
+            if g == 0 { continue; }
+            let old = canvas.buf[i];
+            let or = ((old >> 16) & 0xFF) as u32;
+            let og = ((old >> 8) & 0xFF) as u32;
+            let ob = (old & 0xFF) as u32;
+            let gr = ((g >> 16) & 0xFF) as u32;
+            let gg = ((g >> 8) & 0xFF) as u32;
+            let gb = (g & 0xFF) as u32;
+            let nr = (or + gr).min(255);
+            let ng = (og + gg).min(255);
+            let nb = (ob + gb).min(255);
+            canvas.buf[i] = (nr << 16) | (ng << 8) | nb;
         }
 
         window.update_with_buffer(&canvas.buf, W, H).unwrap();
