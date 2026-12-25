@@ -27,5 +27,3 @@ Blue lilies
 **Flower Rose**
 
 > cargo run -- --rose
-
-pure rust
