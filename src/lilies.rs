@@ -11,11 +11,11 @@ const FPS: f32 = 30.0;
 
 const RAMP: &[u8] = b" .:-=+*cxoaXVZBNMDF#%&@";
 
-const PAL_PETAL: [f32; 3] = [0x55 as f32, 0x88 as f32, 0xFF as f32];
-const PAL_EDGE: [f32; 3] = [0x88 as f32, 0xAA as f32, 0xFF as f32];
-const PAL_BLUSH: [f32; 3] = [0x66 as f32, 0x99 as f32, 0xFF as f32];
-const PAL_THROAT: [f32; 3] = [0x33 as f32, 0x55 as f32, 0xCC as f32];
-const PAL_ANTHER: [f32; 3] = [0xFF as f32, 0xEE as f32, 0x55 as f32];
+const PAL_PETAL: [f32; 3] = [0x3A as f32, 0x7A as f32, 0xFF as f32];
+const PAL_EDGE: [f32; 3] = [0x6A as f32, 0x9A as f32, 0xFF as f32];
+const PAL_BLUSH: [f32; 3] = [0x4A as f32, 0x85 as f32, 0xFF as f32];
+const PAL_THROAT: [f32; 3] = [0x1A as f32, 0x3A as f32, 0xCC as f32];
+const PAL_ANTHER: [f32; 3] = [0xFF as f32, 0xE0 as f32, 0x20 as f32];
 
 const STEM_START: f32 = 0.0;
 const STEM_DUR: f32 = 2.6;
