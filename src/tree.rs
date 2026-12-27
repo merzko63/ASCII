@@ -8,7 +8,7 @@ const CW: usize = 10;
 const CH: usize = 18;
 const FONT_SCALE: usize = 2;
 
-const TEXT: &str = "merry christmas ";
+const TEXT: &str = "Christmas Tree";
 const RAMP: &[char] = &['.', ':', '-', '=', '+', '*', '#', '%', '@'];
 const GROUND_CHARS: &[char] = &['.', '.', ':', '*', '\''];
 const SNOW_CHARS: &[char] = &['*', '.', '+', '\''];
