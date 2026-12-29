@@ -1,6 +1,6 @@
 ## This ASCII output
 
-ASCII output in pure Rust
+ASCII output 
 
 <img src="images/ChristmasTree.gif" alt="ChristmasTree" width="120"> <img src="images/Fireworks.gif" alt="Fireworks" width="120">  <img src="images/Bouquet.gif" alt="Bouquet" width="120"> <img src="images/Lilies.gif" alt="Lilies" width="120"> <img src="images/Rose.gif" alt="Rose" width="120">
 
